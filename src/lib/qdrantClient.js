@@ -1,15 +1,13 @@
 require('dotenv').config();
 
-// Using the older qdrant-js client which has a more stable API
-const { QdrantClient } = require('@qdrant/qdrant-js');
+// Using the REST client for Qdrant Cloud
+const { QdrantClient } = require('@qdrant/js-client-rest');
 
 // Initialize Qdrant client
 const client = new QdrantClient({
-    url: process.env.QDRANT_URL || 'http://localhost:6333',
-    apiKey: process.env.QDRANT_API_KEY,  // Add this line
-    preferGrpc: false,  // Force using HTTP instead of gRPC
-    timeout: 60,        // Increase timeout to 60 seconds
-    maxRetries: 3       // Add retry logic
+    url: process.env.QDRANT_URL,
+    apiKey: process.env.QDRANT_API_KEY,
+    timeout: 300000  // 5 minutes in milliseconds
 });
 console.log(">>>", process.env.QDRANT_URL);
 console.log(">>>", process.env.QDRANT_API_KEY);
@@ -49,37 +47,54 @@ const COLLECTION = 'news_chunks';
 
 async function ensureCollection(vectorSize = 384) {
     try {
-        await client.getCollection(COLLECTION);
-        console.log(`✅ Collection '${COLLECTION}' exists`);
-        return true;
-    } catch (error) {
-        if (error.message.includes('Not found')) {
-            console.log(`🔄 Creating collection '${COLLECTION}'...`);
-            try {
-                await client.createCollection({
-                    collectionName: COLLECTION,
-                    vectors: { 
-                        size: vectorSize, 
-                        distance: 'Cosine' 
-                    },
-                    optimizers_config: {
-                        default_segment_number: 2,
-                        indexing_threshold: 100
-                    },
-                    hnsw_config: {
-                        payload_m: 16,
-                        m: 0,
-                        ef_construct: 100
-                    }
-                });
-                console.log(`✅ Created collection '${COLLECTION}' with vector size ${vectorSize}`);
-                return true;
-            } catch (createError) {
-                console.error(`❌ Failed to create collection '${COLLECTION}':`, createError.message);
-                throw createError;
-            }
+        console.log('🔍 Checking if collection exists...');
+        
+        // First, list all collections to see if ours exists
+        const collections = await client.getCollections();
+        console.log('Available collections:', collections);
+        
+        const collectionExists = collections.collections.some(c => c.name === COLLECTION);
+        
+        if (collectionExists) {
+            console.log(`✅ Collection '${COLLECTION}' exists`);
+            return true;
         }
-        console.error(`❌ Failed to check collection '${COLLECTION}':`, error.message);
+        
+        console.log(`🔄 Collection '${COLLECTION}' not found, creating...`);
+        
+        // Create collection with a simpler configuration first
+        const createParams = {
+            vectors: { 
+                size: vectorSize, 
+                distance: 'Cosine' 
+            }
+        };
+        
+        console.log('Create params:', JSON.stringify(createParams, null, 2));
+        
+        const response = await client.createCollection(COLLECTION, createParams);
+        console.log('Create collection response:', response);
+        
+        // If we get here, assume success
+        console.log(`✅ Successfully created collection '${COLLECTION}'`);
+        return true;
+        
+    } catch (error) {
+        console.error('❌ Error in ensureCollection:', error);
+        
+        // If the error is that the collection already exists, that's fine
+        if (error.message.includes('already exists') || 
+            (error.response && error.response.data && 
+             error.response.data.status && 
+             error.response.data.status.error.includes('already exists'))) {
+            console.log(`✅ Collection '${COLLECTION}' exists`);
+            return true;
+        }
+        
+        console.error('❌ Failed to ensure collection exists:', error.message);
+        if (error.response) {
+            console.error('Response data:', error.response.data);
+        }
         throw error;
     }
 }
