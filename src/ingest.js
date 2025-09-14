@@ -186,7 +186,12 @@ async function main() {
     try {
         // Ensure collection exists with the correct vector size
         console.log('\n🔍 Ensuring collection exists...');
+        if (!points || points.length === 0) {
+            throw new Error('No points available to determine vector size');
+        }
         const vectorSize = points[0].vector.length;
+        console.log(`Vector size determined: ${vectorSize}`);
+        
         await ensureCollection(vectorSize);
         console.log(`✅ Collection 'news_chunks' is ready (vector size: ${vectorSize})`);
 
@@ -220,14 +225,28 @@ async function main() {
                 console.log(`   ✅ Batch ${batchNum} upserted in ${batchTime}ms`);
                 console.log(`   📊 Progress: ${Math.min(endIdx + 1, points.length)}/${points.length} points (${Math.round(((endIdx + 1) / points.length) * 100)}%)`);
                 
+                // Add a small delay between batches to avoid overwhelming the server
+                if (i + BATCH_SIZE < points.length) {
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                }
+                
             } catch (batchError) {
                 failedBatches++;
                 console.error(`   ❌ Error in batch ${batchNum}:`, batchError.message);
+                console.error('   Error details:', {
+                    name: batchError.name,
+                    code: batchError.code,
+                    stack: batchError.stack
+                });
                 console.log('   ⚠️  Continuing with next batch...');
+                
+                // Add a longer delay after a failure
+                await new Promise(resolve => setTimeout(resolve, 2000));
                 
                 // If we have too many consecutive failures, abort
                 if (failedBatches >= 3) {
-                    throw new Error('Too many batch upsert failures. Aborting.');
+                    console.error('   ❌ Too many batch upsert failures. Aborting.');
+                    throw new Error(`Failed to upsert batch ${batchNum} after 3 attempts: ${batchError.message}`);
                 }
             }
         }

@@ -1,13 +1,47 @@
+require('dotenv').config();
+
 // Using the older qdrant-js client which has a more stable API
 const { QdrantClient } = require('@qdrant/qdrant-js');
 
 // Initialize Qdrant client
 const client = new QdrantClient({
     url: process.env.QDRANT_URL || 'http://localhost:6333',
+    apiKey: process.env.QDRANT_API_KEY,  // Add this line
     preferGrpc: false,  // Force using HTTP instead of gRPC
     timeout: 60,        // Increase timeout to 60 seconds
     maxRetries: 3       // Add retry logic
 });
+console.log(">>>", process.env.QDRANT_URL);
+console.log(">>>", process.env.QDRANT_API_KEY);
+// Add this test function
+async function testConnection() {
+    try {
+        console.log('Testing Qdrant connection to:', process.env.QDRANT_URL);
+        console.log('Using API Key:', process.env.QDRANT_API_KEY ? 'Yes' : 'No');
+        
+        // Test basic HTTP connection first
+        try {
+            const health = await fetch(`${process.env.QDRANT_URL}/healthz`).then(r => r.json());
+            console.log('Health check:', health);
+        } catch (e) {
+            console.error('Basic HTTP connection failed:', e.message);
+        }
+
+        const collections = await client.getCollections();
+        console.log('✅ Connection successful! Collections:', collections.collections);
+        return true;
+    } catch (error) {
+        console.error('❌ Connection failed:', error.message);
+        if (error.response) {
+            console.error('Response status:', error.response.status);
+            console.error('Response data:', error.response.data);
+        }
+        if (error.request) {
+            console.error('Request details:', error.request);
+        }
+        return false;
+    }
+}
 
 // Collection name
 const COLLECTION = 'news_chunks';
@@ -138,7 +172,7 @@ async function searchVector(vector, topK = 5) {
             // Perform the search
             const searchResults = await client.search(COLLECTION, {
                 vector: searchVector,
-                limit: topK,
+                limit: topK*3,
                 with_payload: true,
                 with_vector: false,
                 params: {
@@ -150,15 +184,32 @@ async function searchVector(vector, topK = 5) {
             const searchTime = Date.now() - startTime;
             console.log(`✅ Search completed in ${searchTime}ms`);
             console.log(`Found ${searchResults?.length || 0} results`);
-            
-            if (searchResults?.length > 0) {
-                console.log("First result score:", searchResults[0].score);
-                if (searchResults[0].payload) {
-                    console.log("First result payload keys:", Object.keys(searchResults[0].payload));
+            // Filter duplicates by combining title and content
+        const uniqueHits = [];
+        const seenItems = new Set();
+
+        for (const hit of searchResults) {
+            const key = `${hit.payload.title || ''}||${hit.payload.text || ''}`;
+            if (!seenItems.has(key)) {
+                seenItems.add(key);
+                uniqueHits.push(hit);
+                
+                if (uniqueHits.length >= topK) {
+                    break;
                 }
             }
+        }
+
+        console.log(`✅ Search complete in ${Date.now() - startTime}ms. Found ${uniqueHits.length} unique results.`);
+        return uniqueHits;
+            // if (searchResults?.length > 0) {
+            //     console.log("First result score:", searchResults[0].score);
+            //     if (searchResults[0].payload) {
+            //         console.log("First result payload keys:", Object.keys(searchResults[0].payload));
+            //     }
+            // }
             
-            return searchResults || [];
+            // return searchResults || [];
             
         } catch (searchError) {
             if (searchError.message.includes('not found')) {
@@ -209,4 +260,4 @@ async function listSamplePoints(limit = 3) {
     }
 }
 
-module.exports = { ensureCollection, upsertPoints, searchVector, listSamplePoints, COLLECTION };
+module.exports = { ensureCollection, upsertPoints, searchVector, listSamplePoints, COLLECTION ,testConnection};
